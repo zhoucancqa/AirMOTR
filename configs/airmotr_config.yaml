@@ -1,0 +1,140 @@
+# =============================================================================
+# AirMOTR Configuration
+# =============================================================================
+
+model:
+  name: "AirMOTR"
+  
+  backbone:
+    name: "resnet50"
+    pretrained: true
+    frozen_stages: 1
+    ss2d:
+      enabled: true
+      num_directions: 4        # 2-dir, 4-dir (default), 8-dir
+      state_dim: 16            # SSM state expansion factor
+      expand_ratio: 2.0        # Channel expansion ratio
+      dt_rank: "auto"          # Discretization rank
+      
+  neck:
+    name: "FPN"
+    in_channels: [256, 512, 1024, 2048]
+    out_channels: 256
+    num_outs: 4
+    
+  enhancement:
+    fib:
+      enabled: true
+      wavelet: "haar"          # Wavelet type
+      dwt_level: 1             # DWT decomposition level (1 optimal)
+      embed_dim: 256
+      num_heads: 8
+    qce:
+      enabled: true
+      embed_dim: 256
+      num_heads: 8
+      num_queries: 300
+    ascg:
+      enabled: true
+      in_channels: 256
+      reduction_ratio: 4       # Channel reduction ratio (r=4 optimal)
+      
+  decoder:
+    name: "DeformableDETRDecoder"
+    num_queries: 300           # N=300
+    hidden_dim: 256            # D=256
+    num_heads: 8
+    num_layers: 6
+    num_feature_levels: 4
+    dim_feedforward: 1024
+    dropout: 0.1
+    
+  tracker:
+    motion_mamba:
+      enabled: true
+      correlation_radius: 4    # Local correlation search radius r=4
+      motion_dim: 64           # BiMamba motion feature dim Cm=64
+      num_directions: 2        # Bidirectional scanning
+      state_dim: 16
+      num_scales: 3            # Multi-scale correlation levels
+      
+  head:
+    num_classes: 1             # Pedestrian only (for AirportPassenger)
+    # num_classes: 3           # Multi-class (for ASS: person, airplane, truck)
+
+# =============================================================================
+# Loss Configuration
+# =============================================================================
+loss:
+  bbox_weight: 5.0             # lambda_box
+  giou_weight: 2.0             # lambda_giou
+  mm_weight: 1.0               # lambda_MM
+  id_weight: 1.0               # lambda_id
+  
+  mmloss:
+    alpha_0: 0.5               # Base margin
+    beta_init: 0.1             # Motion scaling factor (learnable, initial value)
+    delta: 0.5                 # Margin clamp upper bound
+
+# =============================================================================
+# Training Configuration
+# =============================================================================
+training:
+  seed: 42                     # Random seed (additional: 123, 456 for stat. significance)
+  
+  stages:
+    # Stage 1: CrowdHuman Pre-training
+    - name: "crowdhuman"
+      dataset: "CrowdHuman"
+      epochs: 50
+      lr_init: 2.0e-4
+      lr_min: 2.0e-6
+      scheduler: "cosine"
+      warmup_iters: 500
+      
+    # Stage 2: WiderPedestrian Pre-training
+    - name: "widerpedestrian"
+      dataset: "WiderPedestrian"
+      epochs: 30
+      lr_init: 1.0e-4
+      lr_min: 1.0e-6
+      scheduler: "cosine"
+      warmup_iters: 500
+      
+    # Stage 3: AirportPassenger Fine-tuning
+    - name: "airportpassenger"
+      dataset: "AirportPassenger"
+      epochs: 80
+      lr_init: 5.0e-5
+      lr_min: 5.0e-7
+      scheduler: "cosine"
+      warmup_iters: 500
+      
+  optimizer:
+    name: "AdamW"
+    weight_decay: 1.0e-4
+    
+  batch_size: 16               # Total (2 per GPU x 8 GPUs)
+  num_gpus: 8
+  
+  augmentation:
+    horizontal_flip: 0.5
+    random_crop_scale: [0.6, 1.0]
+    color_jitter:
+      brightness: 0.4
+      contrast: 0.4
+      saturation: 0.4
+      hue: 0.1
+    random_erasing: 0.1
+    mosaic: true               # Enabled in Stages 1 & 2 only
+
+# =============================================================================
+# Inference Configuration
+# =============================================================================
+inference:
+  input_size: [800, 1333]      # [min_size, max_size]
+  score_threshold: 0.5
+  nms_threshold: 0.5
+  track_threshold: 0.4
+  device: "cuda:0"
+  fp16: false
